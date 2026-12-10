@@ -283,6 +283,8 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
     check("일기: 두 번 삭제 -> 404", s == 404, s)
     s, _ = await call("GET", "/diaries/999999999", cookies=P2)
     check("일기: 없는 일기 -> 404", s == 404, s)
+    s, _ = await call("POST", "/diaries", {"content": "지운 날 다시 쓰기", "diaryDate": (today - timedelta(days=7)).isoformat()}, cookies=P2)
+    check("일기: 지운 날짜에 다시 작성 201", s == 201, s)
 
     # ================= 5. 포인트 =================
     # 포인트는 다른 서비스(오늘 할 일 등)가 PointService.earn/spend로 쌓는다. 먼저 서비스 함수를 직접 확인한다.

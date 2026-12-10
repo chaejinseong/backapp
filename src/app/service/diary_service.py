@@ -82,7 +82,7 @@ class DiaryService:
 
 
     # 도장 정보 (일기 1개 = 도장 1개)
-    # - 따로 저장하지 않고 일기 수를 세어서 구한다. (일기는 삭제할 수 없고, 고쳐도 수는 그대로다.)
+    # - 따로 저장하지 않고 일기 수를 세어서 구한다. (지운 일기는 도장 수에서 빠진다. 고쳐도 수는 그대로다.)
     async def _get_stamp(self, user_id: int, day: date) -> DiaryStampDTO:
         monday = self._monday_of(day)
         week_count = await self.repo.count_diaries(
@@ -213,6 +213,14 @@ class DiaryService:
             )
 
         return self._to_response(await self.repo.update_content(diary, dto.content))
+
+
+    # 일기 삭제 (소프트 삭제, 기간 제한 없음)
+    async def delete_diary(self, user_id: int, diary_id: int) -> None:
+        diary = await self.repo.find_diary(user_id, diary_id)
+        if not diary:
+            raise self._not_found()
+        await self.repo.soft_delete(diary)
 
 
     # 같은 날짜에 이미 일기가 있을 때 (하루 1개: DB의 부분 UNIQUE 인덱스 위반) - 409
