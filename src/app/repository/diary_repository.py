@@ -5,7 +5,7 @@ from fastapi import Depends
 from app.infrastructure.postgresql import get_postgresql_db
 
 # 모델, ORM
-from app.models.diary_model import Diary
+from app.models.diary_model import Diary, KST
 from app.models.emotion_record_model import EmotionRecord
 from app.models.user_model import User
 
@@ -76,6 +76,16 @@ class DiaryRepository:
             raise
         await self.db.refresh(diary)
         return diary
+
+
+    # 4-1. 일기 삭제 (소프트 삭제: deleted_at만 채운다)
+    async def soft_delete(self, diary: Diary) -> None:
+        diary.deleted_at = datetime.now(KST)
+        try:
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
 
 
     # 5. 해당 날짜들의 내 감정 기록 (삭제 제외)
