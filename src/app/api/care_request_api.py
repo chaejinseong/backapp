@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, Query, status
+import asyncio
+from fastapi import APIRouter, Depends, Query, status, WebSocket, WebSocketDisconnect
 from app.service.care_request_service import get_care_request_service, CareRequestService
 from app.schema.user_schema import UserClaimDTO
 from app.schema.care_request_schema import (
@@ -272,7 +273,7 @@ async def register_after_visit(
 # ============================================================
 # 예약 채팅 (환자·의사 공용, prefix="/care-requests", 연결-05)
 # - 참여자: 요청한 환자 + 연결된 병원 소속 의사
-# - 실시간 전송 없음: 프론트는 마지막으로 받은 messageId를 afterId로 넣어 폴링한다. (임의 결정 D-58)
+# - 실시간: WebSocket /{request_id}/ws 에 연결해 두면 새 메시지·읽음 이벤트를 받는다. 이벤트가 오면 목록을 다시 불러온다.
 # ============================================================
 
 # 6. 메시지 목록 (오래된 순): 상대가 보낸 안 읽은 메시지는 읽음 처리
@@ -324,6 +325,41 @@ async def send_request_message(
         message="메시지 전송 완료",
         data=message
     )
+
+
+# 8. 실시간 이벤트 (WebSocket): 서버 -> 클라이언트로 {"type": "message"} / {"type": "read"} 를 보낸다.
+# - 인증: 웹은 access_token 쿠키, 앱은 Authorization: Bearer 헤더 (HTTP API와 같다)
+# - 참여자가 아니거나 요청이 없으면 연결 전에 거절한다. (403·404)
+# - 클라이언트가 보내는 내용은 쓰지 않는다. 받기만 하면서 연결이 끊기는지 본다.
+#   메시지 보내기는 POST /{request_id}/messages 를 그대로 쓴다.
+@router.websocket("/{request_id}/ws")
+async def request_message_events(
+    websocket: WebSocket,
+    request_id: int,
+    current_user: UserClaimDTO = Depends(get_current_user),
+    care_request_service: CareRequestService = Depends(get_care_request_service)
+):
+    await care_request_service.check_chat_member(current_user, request_id)
+    await websocket.accept()
+
+    async def forward_events():
+        async for event in care_request_service.listen_chat_events(request_id):
+            await websocket.send_text(event)
+
+    async def wait_disconnect():
+        try:
+            while True:
+                await websocket.receive_text()
+        except WebSocketDisconnect:
+            pass
+
+    # 둘 중 하나가 끝나면(클라이언트가 끊음 / Redis 구독이 끊김) 나머지도 멈추고 끝낸다. (클라이언트는 다시 연결한다)
+    tasks = [asyncio.create_task(forward_events()), asyncio.create_task(wait_disconnect())]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for task in pending:
+        task.cancel()
+    for task in done:
+        task.result()  # Redis 구독 오류는 서버 로그에 남긴다
 
 
 # ============================================================

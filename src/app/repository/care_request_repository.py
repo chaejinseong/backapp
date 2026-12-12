@@ -517,6 +517,10 @@ class CareRequestRepository:
         )
         await self.db.commit()
 
+    # 세션 닫기: 연결 풀에 DB 연결을 돌려준다. (오래 열려 있는 WebSocket 연결이 DB 연결을 잡고 있지 않게)
+    async def close(self) -> None:
+        await self.db.close()
+
 
 def get_care_request_repository(db: AsyncSession = Depends(get_postgresql_db)):
     return CareRequestRepository(db)

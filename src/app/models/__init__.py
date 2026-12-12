@@ -40,6 +40,7 @@ from app.models.appointment_model import Appointment
 from app.models.appointment_change_model import AppointmentChange
 from app.models.schedule_model import Schedule
 from app.models.notification_model import Notification
+from app.models.push_token_model import PushToken
 from app.models.doctor_memo_model import DoctorMemo
 from app.models.appointment_followup_model import AppointmentFollowup
 
@@ -85,4 +86,5 @@ __all__ = [
     "Flower", "Expression", "Item", "Character", "CharacterPosition", "MyroomEntity", "UserFlower", "UserExpression",
     "UserItem", "CareActionLog", "Mission", "PointHistory", "UserMissionLog",
     "HospitalOwner", "OwnerApplication", "Suspension", "MemberActionLog",
+    "PushToken",
 ]

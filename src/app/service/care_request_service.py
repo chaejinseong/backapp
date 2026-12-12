@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 import os
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
@@ -43,6 +45,7 @@ from app.models.appointment_model import Appointment
 from app.enums.appointment_followup_enum import AppointmentFollowupChoice
 from app.models.request_message_model import RequestMessage
 from app.repository.doctor_repository import DoctorRepository, get_doctor_repository
+from app.repository.redis_repository import RedisRepository, get_redis_repository
 from app.service.doctor_service import DoctorService, get_doctor_service, SCHEDULE_BY_KIND, DEFAULT_APPOINTMENT_MINUTES
 from app.enums.appointment_enum import AppointmentStatus, AppointmentVisitType, AppointmentBookingSource
 from app.util.date_util import now_kst, KST
@@ -79,6 +82,17 @@ FOLLOWUP_PENDING_DAYS = 14
 CLOSED_TAB_DAYS = 30
 
 WEEKDAYS = "월화수목금토일"
+
+# 예약 채팅 실시간 이벤트 (Redis Pub/Sub 채널 -> WebSocket)
+# - 이벤트에는 메시지 내용을 넣지 않는다. 받은 쪽은 GET /messages로 다시 불러온다. (참여자 확인·읽음 처리를 한 곳에서)
+# - message: 새 메시지 / read: 상대가 메시지를 읽음
+CHAT_EVENT_MESSAGE = json.dumps({"type": "message"})
+CHAT_EVENT_READ = json.dumps({"type": "read"})
+
+
+def _chat_channel(request_id: int) -> str:
+    return f"care-chat:{request_id}"
+
 
 # respond 409 문구
 RESPOND_CLOSED_DETAIL = "이미 응답했거나 응답 시간이 지난 요청입니다."
@@ -146,10 +160,18 @@ class CareRequestService:
 
     # doctor_repo·doctor_service: 예약 확정(4단계)에서 F-07의 예약 생성·시간 검증을 그대로 쓰기 위해 받는다.
     # - 레포지토리들은 같은 요청 안에서 get_postgresql_db 세션 1개를 같이 쓴다 (FastAPI Depends 캐시).
-    def __init__(self, repo: CareRequestRepository, doctor_repo: DoctorRepository, doctor_service: DoctorService):
+    # redis_repo: 예약 채팅 실시간 이벤트 (Pub/Sub)
+    def __init__(
+        self,
+        repo: CareRequestRepository,
+        doctor_repo: DoctorRepository,
+        doctor_service: DoctorService,
+        redis_repo: RedisRepository,
+    ):
         self.repo = repo
         self.doctor_repo = doctor_repo
         self.doctor_service = doctor_service
+        self.redis_repo = redis_repo
 
     @staticmethod
     def _ensure_patient(current_user: UserClaimDTO) -> None:
@@ -456,8 +478,8 @@ class CareRequestService:
 
     # ------------------------------------------------------------
     # 예약 채팅 (3단계, 연결-05, 화면-26)
-    # - 실시간 전송은 이번 범위가 아니다. 프론트는 afterId로 폴링한다. (임의 결정 D-58)
-    #   TODO: 채팅 실시간 전송(WebSocket)
+    # - 실시간: WebSocket /care-requests/{request_id}/ws 로 새 메시지·읽음 이벤트를 보낸다.
+    #   메시지 보내기는 POST를 그대로 쓰고(레이트 리밋·상태 검사), 저장 뒤 Redis로 이벤트를 알린다.
     # - 전화는 앱에서 병원 번호로 거는 것뿐, 서버에 저장하지 않는다. (결정-47)
     # ------------------------------------------------------------
 
@@ -513,9 +535,11 @@ class CareRequestService:
     ) -> list[RequestMessageDTO]:
         request, my_role = await self._get_chat_request(current_user, request_id)
 
-        await self.repo.mark_messages_read(
+        read_count = await self.repo.mark_messages_read(
             request_id, request.patient_id, from_patient=(my_role == UserRole.DOCTOR), now=now_kst()
         )
+        if read_count > 0:
+            await self.redis_repo.publish(_chat_channel(request_id), CHAT_EVENT_READ)
         messages = await self.repo.find_messages(request_id, after_id)
         return [self._to_message_dto(m, request.patient_id) for m in messages]
 
@@ -556,7 +580,18 @@ class CareRequestService:
             {"request_id": request_id, "sender_id": current_user.id, "content": dto.content, "created_at": now},
             notifications,
         )
+        await self.redis_repo.publish(_chat_channel(request_id), CHAT_EVENT_MESSAGE)
         return self._to_message_dto(message, request.patient_id)
+
+    # WebSocket /care-requests/{request_id}/ws 연결 전 참여자 확인
+    # - 확인이 끝나면 DB 세션을 닫는다. (연결이 열려 있는 동안 DB 연결을 잡고 있지 않게)
+    async def check_chat_member(self, current_user: UserClaimDTO, request_id: int) -> None:
+        await self._get_chat_request(current_user, request_id)
+        await self.repo.close()
+
+    # 예약 채팅 이벤트 받기 (CHAT_EVENT_MESSAGE·CHAT_EVENT_READ 문자열)
+    def listen_chat_events(self, request_id: int) -> AsyncIterator[str]:
+        return self.redis_repo.listen(_chat_channel(request_id))
 
     # ------------------------------------------------------------
     # 예약 확정 (4단계, 연결-06·07, 화면-27)
@@ -861,5 +896,6 @@ def get_care_request_service(
     repo: CareRequestRepository = Depends(get_care_request_repository),
     doctor_repo: DoctorRepository = Depends(get_doctor_repository),
     doctor_service: DoctorService = Depends(get_doctor_service),
+    redis_repo: RedisRepository = Depends(get_redis_repository),
 ):
-    return CareRequestService(repo, doctor_repo, doctor_service)
+    return CareRequestService(repo, doctor_repo, doctor_service, redis_repo)
