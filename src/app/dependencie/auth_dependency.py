@@ -1,4 +1,5 @@
 from fastapi import Request, HTTPException, status, Depends
+from starlette.requests import HTTPConnection
 
 from app.schema.user_schema import UserClaimDTO
 from app.enums.user_enum import UserRole
@@ -13,7 +14,8 @@ BEARER_PREFIX = "Bearer "
 # 0. request -> access_token (없으면 None)
 # - 웹: access_token 쿠키 (먼저 본다 -> 웹 동작은 그대로)
 # - 모바일 앱: 쿠키를 쓸 수 없으므로 Authorization: Bearer {access_token} 헤더
-def get_access_token_from_request(request: Request) -> str | None:
+# - HTTPConnection: HTTP 요청과 WebSocket 연결(예약 채팅 /care-requests/{id}/ws)에서 함께 쓴다.
+def get_access_token_from_request(request: HTTPConnection) -> str | None:
     access_token = request.cookies.get("access_token")
     if access_token:
         return access_token
@@ -31,7 +33,7 @@ def get_access_token_from_request(request: Request) -> str | None:
 # 1. request -> access_token -> 블랙리스트 확인 -> decode -> user_claims
 # - refresh 토큰이나 이 배포 전 형식(typ 없음) 토큰은 parse_token이 거부한다 -> 401 (배포 직후 기존 사용자는 즉시 다시 로그인)
 async def get_current_user(
-    request: Request,
+    request: HTTPConnection,
     auth_service: AuthService = Depends(get_auth_service)
 ) -> UserClaimDTO:
     access_token = get_access_token_from_request(request)

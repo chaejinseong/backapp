@@ -2,7 +2,8 @@
 import os
 from dotenv import load_dotenv
 import redis.asyncio as redis
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
+from starlette.requests import HTTPConnection
 from contextlib import asynccontextmanager
 
 load_dotenv()
@@ -30,5 +31,5 @@ async def start_redis_client(app: FastAPI):
     finally:
         await app.state.redis.close()
 
-def get_redis_db(request: Request):
+def get_redis_db(request: HTTPConnection):
     return request.app.state.redis

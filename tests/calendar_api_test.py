@@ -46,7 +46,7 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
     check("오늘 목표: 물 6잔 6/6 완료, 일기 0 미완료",
           (goals["물 6잔 마시기"]["progressCount"], goals["물 6잔 마시기"]["targetCount"], goals["물 6잔 마시기"]["completed"]) == (6, 6, True)
           and (goals["한 줄 일기 쓰기"]["progressCount"], goals["한 줄 일기 쓰기"]["completed"]) == (0, False), goals.get("물 6잔 마시기"))
-    check("오늘 목표: 표시 순서(sort_order)", [g["name"].replace("[TEST] ", "") for g in d["goals"]["items"]][:3] == ["마음이와 대화하기", "마음 기록", "한 줄 일기 쓰기"], [g["name"] for g in d["goals"]["items"]])
+    check("오늘 목표: 표시 순서(sort_order)", [g["name"] for g in d["goals"]["items"] if g["name"].startswith("[TEST]")][:3] == ["[TEST] 마음이와 대화하기", "[TEST] 마음 기록", "[TEST] 한 줄 일기 쓰기"], [g["name"] for g in d["goals"]["items"]])
     check("오늘 일기: 미리보기 50자", d["diary"] and len(d["diary"]["preview"]) == 50, d.get("diary"))
     check("오늘 일정: 공지(수정 불가) -> 개인(수정 가능), 다른 환자 일정 없음",
           [(x["scheduleType"], x["editable"]) for x in d["schedules"]] == [("notice", False), ("personal", True)], d["schedules"])

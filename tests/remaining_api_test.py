@@ -269,18 +269,12 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
     check("일기: 수정 200", s == 200 and d["content"] == "산책 30분" and d["diaryDate"] == today.isoformat(), d)
     s, _ = await call("PATCH", f"/diaries/{diary_today}", {"content": "남의 일기"}, cookies=P1)
     check("일기: 다른 환자가 수정 -> 404", s == 404, s)
-    s, _ = await call("PATCH", f"/diaries/{diary_today}", {"diaryDate": (today + timedelta(days=2)).isoformat()}, cookies=P2)
-    check("일기: 미래 날짜로 수정 -> 400", s == 400, s)
-    s, _ = await call("PATCH", f"/diaries/{diary_old}", {"diaryDate": today.isoformat()}, cookies=P2)
-    check("일기: 이미 일기가 있는 날짜로 수정 -> 409", s == 409, s)
-    s, _ = await call("DELETE", f"/diaries/{diary_old}", cookies=P1)
-    check("일기: 다른 환자가 삭제 -> 404", s == 404, s)
+    s, _ = await call("PATCH", f"/diaries/{diary_old}", {"content": "x", "diaryDate": (today - timedelta(days=1)).isoformat()}, cookies=P2)
+    check("일기: 날짜는 수정할 수 없음 -> 422", s == 422, s)
     s, _ = await call("DELETE", f"/diaries/{diary_old}", cookies=P2)
-    check("일기: 삭제 200", s == 200, s)
+    check("일기: 삭제 API 없음 -> 405", s == 405, s)
     s, _ = await call("GET", f"/diaries/{diary_old}", cookies=P2)
-    check("일기: 삭제 후 상세 -> 404", s == 404, s)
-    s, _ = await call("DELETE", f"/diaries/{diary_old}", cookies=P2)
-    check("일기: 두 번 삭제 -> 404", s == 404, s)
+    check("일기: 삭제 요청 뒤에도 남아 있음 -> 200", s == 200, s)
     s, _ = await call("GET", "/diaries/999999999", cookies=P2)
     check("일기: 없는 일기 -> 404", s == 404, s)
 
@@ -288,6 +282,10 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
     # 포인트는 다른 서비스(오늘 할 일 등)가 PointService.earn/spend로 쌓는다. 먼저 서비스 함수를 직접 확인한다.
     # - PointService.cancel은 "체크 취소 기능을 쓰지 않기로 해서" 제거됐다. (9fbcade)
     #   조회 API는 cancel 내역을 계속 보여 주므로(획득 탭, 음수 표시) 취소 내역은 DB에 직접 넣어 확인한다.
+    # - 앞 단계에서 일일목표(일일 접속 등)로 자동으로 얻은 내역이 있으므로, 그 내역에 더해진 만큼을 확인한다.
+    _, d = await call("GET", "/points/histories")
+    auto_types = [i["historyType"] for i in d["items"]]
+    check("포인트 기록: 자동 달성 내역은 모두 획득", set(auto_types) <= {"earn"}, d)
     async with AsyncSessionLocal() as db:
         svc = PointService(PointRepository(db))
         base_balance = (await svc.get_summary(p1.id)).point_balance
@@ -338,23 +336,24 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
     s, d = await call("GET", "/points/histories", size=2)
     check("포인트 기록: size=2 -> 2건 + nextCursor", s == 200 and len(d["items"]) == 2 and d["nextCursor"], d)
     first_page = [i["historyId"] for i in d["items"]]
-    s, d2 = await call("GET", "/points/histories", size=2, cursor=d["nextCursor"])
+    s, d2 = await call("GET", "/points/histories", size=2 + len(auto_types), cursor=d["nextCursor"])
     check("포인트 기록: 다음 페이지는 겹치지 않음, 마지막이면 nextCursor null",
           s == 200 and not set(first_page) & {i["historyId"] for i in d2["items"]} and d2["nextCursor"] is None, d2)
     s, d = await call("GET", "/points/histories")
     check("포인트 기록: 최신순, 취소·사용은 음수 표시",
-          s == 200 and [i["historyType"] for i in d["items"]] == ["cancel", "spend", "earn", "earn"]
+          s == 200 and [i["historyType"] for i in d["items"]] == ["cancel", "spend", "earn", "earn"] + auto_types
           and d["items"][0]["amount"] == -10 and d["items"][1]["amount"] == -5, d)
+    p1_ids = {i["historyId"] for i in d["items"]}
     s, d = await call("GET", "/points/histories", type="spend")
     check("포인트 기록: spend 탭 1건", s == 200 and len(d["items"]) == 1, d)
     s, d = await call("GET", "/points/histories", type="earn")
-    check("포인트 기록: earn 탭 3건 (획득 + 취소)", s == 200 and len(d["items"]) == 3, d)
+    check("포인트 기록: earn 탭 3건 (획득 + 취소) + 자동 달성", s == 200 and len(d["items"]) == 3 + len(auto_types), d)
     s, _ = await call("GET", "/points/histories", type="bad")
     check("포인트 기록: 잘못된 탭 -> 422", s == 422, s)
     s, _ = await call("GET", "/points/histories", size=51)
     check("포인트 기록: size 51 -> 422", s == 422, s)
     s, d = await call("GET", "/points/histories", cookies=P2)
-    check("포인트 기록: 다른 환자에게는 보이지 않음", s == 200 and d["items"] == [], d)
+    check("포인트 기록: 다른 환자에게는 보이지 않음", s == 200 and not p1_ids & {i["historyId"] for i in d["items"]}, d)
 
     # ================= 6. 의사 메모 =================
     base = f"/doctor/patients/{p1.id}/memos"

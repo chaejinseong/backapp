@@ -24,6 +24,7 @@ from app.service.schedule_reminder_service import run_schedule_reminder_loop
 from app.service.care_request_service import run_care_request_expire_loop
 from app.service.llm_service import run_daily_session_loop
 from app.service.risk_batch_service import run_risk_batch_loop
+from app.service.notification_service import run_notification_push_loop
 from app.seed.base_data import run_startup_seed
 
 load_dotenv()
@@ -87,13 +88,14 @@ async def lifespan(app: FastAPI):
                     app.state.risk_analyzer = None
                     logger.exception("F6 위험분석 꺼짐: 위험 사전 해시가 다르거나 읽기 실패(F6_LEXICON=%s)", F6_LEXICON)
 
-                # 5. 백그라운드 스케줄러 시작 (일정 알림, 진료 요청 무응답 처리, 일일 상담 세션 생성/정리. 서버 종료 시 취소)
+                # 5. 백그라운드 스케줄러 시작 (일정 알림, 진료 요청 무응답 처리, 일일 상담 세션 생성/정리, 앱 푸시 발송. 서버 종료 시 취소)
                 # - lifespan의 yield는 이 한 곳뿐이다. yield 앞은 시작 처리, finally는 종료 처리
                 background_tasks = [
                     asyncio.create_task(run_schedule_reminder_loop(AsyncSessionLocal)),
                     asyncio.create_task(run_care_request_expire_loop(AsyncSessionLocal)),
                     asyncio.create_task(run_daily_session_loop(AsyncSessionLocal)),
                     asyncio.create_task(run_risk_batch_loop(AsyncSessionLocal)),
+                    asyncio.create_task(run_notification_push_loop(AsyncSessionLocal)),
                 ]
                 try:
                     yield

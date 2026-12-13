@@ -1,7 +1,12 @@
 from fastapi import APIRouter, Depends
 from app.service.notification_service import get_notification_service, NotificationService
 from app.schema.user_schema import UserClaimDTO
-from app.schema.notification_schema import NotificationResponseDTO, NotificationPageResponseDTO, NotificationReadAllResponseDTO
+from app.schema.notification_schema import (
+    NotificationResponseDTO,
+    NotificationPageResponseDTO,
+    NotificationReadAllResponseDTO,
+    PushTokenDTO,
+)
 from app.schema.common_schema import ApiResponseDTO, PageRequestDTO
 from app.dependencie.auth_dependency import get_current_user
 
@@ -57,6 +62,45 @@ async def read_all_notifications(
         success=True,
         message="알림 모두 읽음 처리 완료",
         data=result
+    )
+
+
+# 4. 앱 푸시 토큰 등록 (앱이 로그인·실행할 때, 같은 토큰이면 이 회원으로 바꾼다)
+# - 등록하면 새 알림이 생길 때 앱 푸시로도 보낸다. (notification_service.run_notification_push_loop)
+@router.put(
+    "/push-token",
+    summary="앱 푸시 토큰 등록",
+    response_model=ApiResponseDTO
+)
+async def register_push_token(
+    dto: PushTokenDTO,
+    current_user: UserClaimDTO = Depends(get_current_user),
+    notification_service: NotificationService = Depends(get_notification_service)
+):
+    await notification_service.register_push_token(current_user.id, dto)
+
+    return ApiResponseDTO(
+        success=True,
+        message="푸시 토큰 등록 완료"
+    )
+
+
+# 5. 앱 푸시 토큰 삭제 (로그아웃할 때, 내 토큰이 아니거나 없으면 아무것도 하지 않는다)
+@router.delete(
+    "/push-token",
+    summary="앱 푸시 토큰 삭제",
+    response_model=ApiResponseDTO
+)
+async def delete_push_token(
+    dto: PushTokenDTO,
+    current_user: UserClaimDTO = Depends(get_current_user),
+    notification_service: NotificationService = Depends(get_notification_service)
+):
+    await notification_service.delete_push_token(current_user.id, dto)
+
+    return ApiResponseDTO(
+        success=True,
+        message="푸시 토큰 삭제 완료"
     )
 
 

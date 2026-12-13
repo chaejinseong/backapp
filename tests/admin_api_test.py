@@ -18,6 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import httpx  # noqa: E402
 from doctor_api_test import app, AsyncSessionLocal, results, check, token_for, scalar  # noqa: E402
 import seed_admin_test_data as seed_module  # noqa: E402
+from app.infrastructure import s3 as s3_infra  # noqa: E402
+
+s3_infra.S3_BUCKET_NAME = None  # .env에 버킷이 있어도 보기 URL을 만들지 않는다. (보기 URL 확인은 verification_file_api_test.py)
 
 
 def cookie(user, role: str | None = None) -> dict:
