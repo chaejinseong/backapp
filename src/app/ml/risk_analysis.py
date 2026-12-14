@@ -16,14 +16,18 @@ from transformers import AutoModelForSequenceClassification, AutoTokenizer
 logger = logging.getLogger(__name__)
 
 # F6 위험도 판단 설정
-# - 모델: KcELECTRA-base-v2022 파인튜닝 4분류(model_v18, 시드 52 — 12-10 v18 교체). 출력 인덱스 0~3 = none, low, mid, high
+# - 모델: KcELECTRA-base-v2022 파인튜닝 4분류. 12-15부터 두 모델 조합: v18(시드 52)이 high면 v18 확률, 아니면 v20(시드 42) 확률
+#   (v20 = v18 데이터 + CRADLE 실제 대화 + 부정표현. v18은 high를 더 잘 잡고 v20은 나머지 등급을 더 잘 맞힘)
+#   출력 인덱스 0~3 = none, low, mid, high
 # - 모델 폴더(config.json, model.safetensors 약 489MB, tokenizer 파일)는 모델 담당이 따로 전달한다. git에 커밋하지 않는다.
 # - 위험 사전(risk_lexicon_v5.1.yaml)은 AI Hub 파생물이라 GitHub에 올리지 않는다. 파일을 따로 받아 F6_LEXICON 위치에 둔다.
 #   로드할 때 sha256을 확인해서, 다른 사전이 들어오면 바로 실패시킨다.
 # - 모델만 없으면 규칙(위험 사전 tier 보정 + 규칙 하한)만으로 판정한다. 사전까지 없으면 위험분석 전체를 끈다(main.py).
 _APP_DIR = Path(__file__).resolve().parent.parent
-F6_MODEL_DIR = os.getenv("F6_MODEL_DIR", str(_APP_DIR / "weight" / "kcelectra-f6-v18"))
-F6_MODEL_VERSION = os.getenv("F6_MODEL_VERSION", "kcelectra-f6-v18+floor_v1")
+F6_MODEL_DIR = os.getenv("F6_MODEL_DIR", str(_APP_DIR / "weight" / "kcelectra-f6-v20s42"))
+# high 판정용 모델. 빈 문자열이면 조합을 끄고 F6_MODEL_DIR 하나로 판정한다
+F6_HIGH_MODEL_DIR = os.getenv("F6_HIGH_MODEL_DIR", str(_APP_DIR / "weight" / "kcelectra-f6-v18"))
+F6_MODEL_VERSION = os.getenv("F6_MODEL_VERSION", "kcelectra-f6-v20s42+v18high+floor_v1")
 F6_LEXICON = os.getenv("F6_LEXICON", str(_APP_DIR / "ml" / "resources" / "risk_lexicon_v5.1.yaml"))
 # 기본은 cpu (감정분석과 같은 이유). torch.set_num_threads는 감정분석이 이미 프로세스 전역으로 정했으므로 여기서 바꾸지 않는다.
 F6_DEVICE = os.getenv("F6_DEVICE", "cpu")
@@ -32,7 +36,7 @@ LEXICON_SHA256 = "1e7d7debfb8986de44d0ee4a9a26ac377c8f5d07b6a9ad0f6ea68518067bca
 LEXICON_NAME = "risk_lexicon_v5.1"
 RULE_VERSION = "v3.5-20261208"
 RULES_ONLY_MODEL_VERSION = "rules-only+floor_v1"         # risk_events.model_version (모델 없이 판정)
-GUARD_MODEL = f"kcelectra-f6-v18+{LEXICON_NAME}"        # guard_checks.model
+GUARD_MODEL = f"kcelectra-f6-v20s42+v18high+{LEXICON_NAME}"   # guard_checks.model
 GUARD_MODEL_RULES_ONLY = f"rules-only+{LEXICON_NAME}"
 
 LABELS = ("none", "low", "mid", "high")
@@ -146,6 +150,22 @@ class RiskClassifier:
         return await asyncio.to_thread(self.predict, text, ctx)
 
 
+# 두 모델 조합: high 모델(v18)이 high라고 하면 그 확률, 아니면 기본 모델(v20) 확률 (12-15, 모델 담당 작업기록 M-44)
+# - high가 아니면 두 번 추론한다(CPU 시간 약 2배). 각 모델의 잠금은 RiskClassifier가 잡는다
+class HighOverrideClassifier:
+    def __init__(self, main: RiskClassifier, high: RiskClassifier):
+        self.main, self.high = main, high
+
+    def predict(self, text: str, ctx: str) -> list[float]:
+        probs = self.high.predict(text, ctx)
+        if max(range(len(LABELS)), key=probs.__getitem__) == RANK["high"]:
+            return probs
+        return self.main.predict(text, ctx)
+
+    async def classify(self, text: str, ctx: str) -> list[float]:
+        return await asyncio.to_thread(self.predict, text, ctx)
+
+
 # 이 사용자의 이전 판정 상태 (service가 DB에서 읽어 넘긴다)
 @dataclass(frozen=True)
 class PrevState:
@@ -197,6 +217,7 @@ class RiskAnalyzer:
     def __init__(
         self,
         model_dir: str = F6_MODEL_DIR,
+        high_model_dir: str = F6_HIGH_MODEL_DIR,
         lexicon_path: str = F6_LEXICON,
         device: str = F6_DEVICE,
         load_model: bool = True,
@@ -208,12 +229,17 @@ class RiskAnalyzer:
         self.floor_rule = FloorRule(lexicon_path)
         self.session_window = timedelta(hours=self.floor_rule.session_hours)
 
-        self.classifier: RiskClassifier | None = None
+        self.classifier: RiskClassifier | HighOverrideClassifier | None = None
         if load_model:
             try:
                 self.classifier = RiskClassifier(model_dir, device)
             except Exception:
                 logger.exception("위험분석 모델 로드 실패 (규칙만으로 판정)")
+            if self.classifier and high_model_dir:
+                try:
+                    self.classifier = HighOverrideClassifier(self.classifier, RiskClassifier(high_model_dir, device))
+                except Exception:
+                    logger.exception("위험분석 high 모델 로드 실패 (기본 모델 하나로 판정)")
 
     @property
     def mode(self) -> str:

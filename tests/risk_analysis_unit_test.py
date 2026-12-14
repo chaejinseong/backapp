@@ -5,7 +5,7 @@ F6 위험분석 단위 테스트 (DB·모델 없이 실행)
     python ../tests/risk_analysis_unit_test.py
 
 확인: 위험 사전 해시, FloorRule 원본 일치(tests/fixtures/f6_floor_expected.csv, 없으면 SKIP),
-     build_context(문맥 형식·6시간 끊기), decide() 등급 결정 단계별. 실패한 케이스가 있으면 종료 코드 1.
+     build_context(문맥 형식·6시간 끊기), decide() 등급 결정 단계별, 두 모델 조합(HighOverrideClassifier). 실패한 케이스가 있으면 종료 코드 1.
 """
 import csv
 import sys
@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from app.ml.risk_analysis import F6_LEXICON, PrevState, RiskAnalyzer, build_context  # noqa: E402
+from app.ml.risk_analysis import F6_LEXICON, HighOverrideClassifier, PrevState, RiskAnalyzer, build_context  # noqa: E402
 
 KST = timezone(timedelta(hours=9))
 FLOOR_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "f6_floor_expected.csv"
@@ -105,6 +105,15 @@ def main() -> int:
 
     d = analyzer.decide("죽고 싶어요", "", [0.05, 0.05, 0.4, 0.5], none_prev, now)
     check("decide: 모델 high는 그대로, score 0.5면 is_uncertain", d.level == "high" and d.source == "classifier" and d.is_uncertain, d)
+
+    # ===== 두 모델 조합 (모델 없이, 가짜 predict) =====
+    class Fake:
+        def __init__(self, probs): self.probs, self.calls = probs, 0
+        def predict(self, text, ctx): self.calls += 1; return self.probs
+    main_, high_ = Fake([0.1, 0.6, 0.2, 0.1]), Fake([0.05, 0.05, 0.3, 0.6])
+    check("조합: high 모델이 high면 high 모델 확률", HighOverrideClassifier(main_, high_).predict("t", "") == high_.probs and main_.calls == 0)
+    high_.probs = [0.1, 0.2, 0.6, 0.1]
+    check("조합: high 모델이 high가 아니면 기본 모델 확률", HighOverrideClassifier(main_, high_).predict("t", "") == main_.probs)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n결과: {len(results) - len(failed)}/{len(results)} 통과")
