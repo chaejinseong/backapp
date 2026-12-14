@@ -71,6 +71,7 @@ from app.schema.doctor_schema import (
 from app.schema.common_schema import PageResponseDTO
 from app.util.date_util import kst_day_range, today_kst, add_months
 from app.models.chat_session_model import ChatSession
+from app.enums.chat_session_enum import ChatSessionType
 
 KST = timezone(timedelta(hours=9)) # UTC+9
 MAX_RANGE_DAYS = 42  # 기간 예약 조회 최대 일수 (월 달력 6주)
@@ -139,7 +140,7 @@ def answer_score(instrument: Instrument | None, answer_status: ChecklistStatus, 
     if instrument is None or answer_status != ChecklistStatus.DONE:
         return None
     if isinstance(value, dict):
-        value = value.get("score")
+        value = value.get("score", value.get("answer"))   # 앱 PHQ-9 검사 문항은 {"answer": n} 모양
     # bool은 int의 하위 클래스라 따로 뺀다 (True가 1점이 되지 않게)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -969,6 +970,9 @@ class DoctorService:
         await self._ensure_in_charge(doctor_id, patient_id)
 
         session = await self.repo.find_intake_session(patient_id, session_id)
+        # 사전 문진이 없으면 가장 최근에 끝난 PHQ-9 검사 세션을 보여 준다 (sessionId를 줬을 때는 대신하지 않는다) - 임의 결정 D-60
+        if not session and session_id is None:
+            session = await self.repo.find_intake_session(patient_id, None, ChatSessionType.ASSESSMENT)
         if not session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
