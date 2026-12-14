@@ -33,7 +33,7 @@ from app.enums.common_enum import Instrument, RequestedBy
 from app.enums.schedule_enum import ScheduleType
 from app.enums.risk_event_enum import RiskEventLevel, RiskEventStatus, RiskEventOrigin
 from app.enums.risk_event_action_enum import RiskEventActionActorType, RiskEventActionAction
-from app.enums.chat_session_enum import ChatSessionType
+from app.enums.chat_session_enum import ChatSessionType, ChatSessionStatus
 from app.enums.message_enum import MessageRole
 from sqlalchemy import select, update, insert, delete, func, case, exists, or_, and_
 
@@ -724,7 +724,10 @@ class DoctorRepository:
 
     # 25. 사전 문진 세션 1건 + 요약 + 문항별 응답(+문항 정보)
     # - session_id가 없으면 가장 최근에 시작된 문진
-    async def find_intake_session(self, patient_id: int, session_id: int | None) -> ChatSession | None:
+    # - session_type=assessment는 사전 문진이 없을 때 대신 보여 줄 PHQ-9 검사 (끝난 것만)
+    async def find_intake_session(
+        self, patient_id: int, session_id: int | None, session_type: ChatSessionType = ChatSessionType.INTAKE
+    ) -> ChatSession | None:
         query = (
             select(ChatSession)
             .options(
@@ -734,9 +737,11 @@ class DoctorRepository:
             )
             .where(
                 ChatSession.user_id == patient_id,
-                ChatSession.session_type == ChatSessionType.INTAKE
+                ChatSession.session_type == session_type
             )
         )
+        if session_type == ChatSessionType.ASSESSMENT:
+            query = query.where(ChatSession.status == ChatSessionStatus.ENDED)
 
         if session_id is not None:
             query = query.where(ChatSession.id == session_id)
