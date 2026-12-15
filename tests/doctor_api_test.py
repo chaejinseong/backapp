@@ -33,6 +33,7 @@ from app.models.appointment_model import Appointment  # noqa: E402
 from app.models.assessment_result_model import AssessmentResult  # noqa: E402
 from app.models.risk_event_model import RiskEvent  # noqa: E402
 from app.models.patient_chart_model import PatientChart  # noqa: E402
+from app.models.session_checklist_model import SessionChecklist  # noqa: E402
 from app.service.consent_service import CONSENT_POLICIES  # noqa: E402
 from app.enums.consent_enum import ConsentType  # noqa: E402
 import seed_doctor_test_data as seed_module  # noqa: E402
@@ -441,6 +442,29 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
     check("문진: 상담 세션 id -> 404", s == 404, s)
     s, _ = await get(f"/doctor/patients/{p5.id}/intake")
     check("문진: 문진 없는 환자 -> 404", s == 404, s)
+
+    # 사전 문진이 없으면 끝난 PHQ-9 검사 세션을 대신 보여 준다 (문항 값 {"answer": n})
+    phq9_item_id = await scalar("select id from checklist_items where item_key = 'test_phq9_1'")
+    async with AsyncSessionLocal() as db:
+        exam = ChatSession(user_id=p5.id, status="ended", session_type="assessment",
+                           scheduled_at=kst_at(11, 1, 10), started_at=kst_at(11, 1, 10), ended_at=kst_at(11, 1, 10) + timedelta(minutes=5))
+        db.add(exam)
+        await db.flush()
+        db.add_all([
+            AssessmentResult(user_id=p5.id, session_id=exam.id, instrument="phq9", total_score=5, severity="mild", source="self", assessed_at=kst_at(11, 1, 10)),
+            SessionChecklist(session_id=exam.id, item_id=phq9_item_id, sort_order=1, required=True, status="done", value={"answer": 2}, ask_count=1),
+        ])
+        await db.commit()
+        exam_id = exam.id
+    s, d = await get(f"/doctor/patients/{p5.id}/intake")
+    check("문진: 문진 없고 끝난 PHQ-9 검사 -> 200, phq9 5, 문항 score = answer 2",
+          s == 200 and d["sessionId"] == exam_id and (d["scores"][0]["instrument"], d["scores"][0]["totalScore"]) == ("phq9", 5)
+          and [x["score"] for x in d["answers"]] == [2], d)
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("delete from session_checklist where session_id = :s"), {"s": exam_id})
+        await db.execute(text("delete from assessment_results where session_id = :s"), {"s": exam_id})
+        await db.execute(text("delete from chat_sessions where id = :s"), {"s": exam_id})
+        await db.commit()
 
     # 설문 결과 보완 (환자 정보·방식·소요 시간·응답률·만점·문항 점수)
     s, d = await get(f"/doctor/patients/{p1.id}/intake")

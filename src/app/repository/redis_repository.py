@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from app.infrastructure.redis import get_redis_db
 from redis.asyncio import Redis
 from fastapi import Depends
@@ -61,6 +62,18 @@ class RedisRepository:
             pipe.delete(key)
             value, _ = await pipe.execute()
         return value
+
+    # Pub/Sub 보내기 (구독 중인 모든 서버 워커에 전달)
+    async def publish(self, channel: str, message: str) -> None:
+        await self.redis_client.publish(channel, message)
+
+    # Pub/Sub 받기: 채널에 온 메시지를 하나씩 돌려준다. (구독 연결은 반복이 끝나면 닫힌다)
+    async def listen(self, channel: str) -> AsyncIterator[str]:
+        async with self.redis_client.pubsub() as pubsub:
+            await pubsub.subscribe(channel)
+            async for message in pubsub.listen():
+                if message["type"] == "message":
+                    yield message["data"]
 
 
 # 주입 팩토리 메서드

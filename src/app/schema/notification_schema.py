@@ -1,3 +1,4 @@
+from pydantic import Field
 from app.enums.notification_enum import NotificationType
 from app.schema.common_schema import BaseDTO, PageResponseDTO
 from app.schema.calendar_schema import KstDateTime
@@ -32,3 +33,8 @@ class NotificationPageResponseDTO(PageResponseDTO[NotificationResponseDTO]):
 class NotificationReadAllResponseDTO(BaseDTO):
     updated_count: int   # 이번에 읽음 처리한 개수
     unread_count: int    # 처리 후 남은 안 읽은 개수 (위기 알림 제외, 보통 0)
+
+
+# 앱 푸시 토큰 등록·삭제 (PUT·DELETE /notifications/push-token)
+class PushTokenDTO(BaseDTO):
+    token: str = Field(pattern=r"^Expo(nent)?PushToken\[.+\]$", max_length=255)   # Expo 푸시 토큰

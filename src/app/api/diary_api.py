@@ -92,4 +92,16 @@ async def update_diary(
     data = await service.update_diary(current_user.id, diary_id, dto)
     return ApiResponseDTO(success=True, message="일기 수정 완료", data=data)
 
-# 일기 삭제 API는 없다. 우울증 분석을 위해 작성한 일기는 지울 수 없다.
+# 일기 삭제 (소프트 삭제: 지운 시각만 남기고 목록·상세·캘린더에서 뺀다)
+@router.delete(
+    "/{diary_id}",
+    summary="마음 일기 삭제",
+    response_model=ApiResponseDTO
+)
+async def delete_diary(
+    diary_id: DiaryId,
+    current_user: UserClaimDTO = Depends(get_current_user),
+    service: DiaryService = Depends(get_diary_service)
+):
+    await service.delete_diary(current_user.id, diary_id)
+    return ApiResponseDTO(success=True, message="일기 삭제 완료")
