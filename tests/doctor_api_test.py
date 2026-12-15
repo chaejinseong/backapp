@@ -27,6 +27,7 @@ from app.schema.user_schema import UserClaimDTO  # noqa: E402
 from app.util import jwt_token_util  # noqa: E402
 from app.models.chat_session_model import ChatSession  # noqa: E402
 from app.models.message_model import Message  # noqa: E402
+from app.models.session_checklist_model import SessionChecklist  # noqa: E402
 from app.models.emotion_analysis_model import EmotionAnalysis  # noqa: E402
 from app.models.appointment_model import Appointment  # noqa: E402
 from app.models.assessment_result_model import AssessmentResult  # noqa: E402
@@ -472,6 +473,34 @@ async def run(c: httpx.AsyncClient, users: dict) -> None:
           [(x["instrument"], x["maxScore"]) for x in d["scores"]] == [("phq9", 27), ("gad7", 21), ("isi", 28)], d["scores"])
     check("문진: PHQ-9 문항 score = value, 건너뛴 척도·일반 문항은 null",
           [(x["itemKey"], x["score"]) for x in d["answers"]] == [("test_phq9_1", 3), ("test_phq9_2", 2), ("test_gad7_1", None), ("test_sleep_note", None)], d["answers"])
+    # 상담 세션 체크리스트 (상담 저장 형식 {"message_id", "answer"}의 점수, 근거 메시지, 권한)
+    async with AsyncSessionLocal() as db:
+        evidence_id = (await db.execute(text("select id from messages where session_id = :s and role = 'user' order by seq limit 1"), {"s": counsel_id})).scalar()
+        item_ids = dict((await db.execute(text("select item_key, id from checklist_items where item_key like 'test_%'"))).all())
+        db.add_all([
+            SessionChecklist(session_id=counsel_id, item_id=item_ids["test_sleep_note"], sort_order=2, required=False, status="pending"),
+            SessionChecklist(session_id=counsel_id, item_id=item_ids["test_phq9_1"], sort_order=1, required=True, status="done",
+                             value={"message_id": evidence_id, "answer": 2}, evidence_message_id=evidence_id, ask_count=1),
+        ])
+        await db.commit()
+    s, d = await get(f"/doctor/chat-sessions/{counsel_id}/checklist")
+    check("체크리스트: sort_order 순서, 상태, answer -> score 2, 근거 메시지",
+          s == 200 and evidence_id is not None
+          and [(x["itemId"], x["status"], x["required"], x["score"], x["evidenceMessageId"], x["askCount"]) for x in d]
+          == [(item_ids["test_phq9_1"], "done", True, 2, evidence_id, 1), (item_ids["test_sleep_note"], "pending", False, None, None, 0)], d)
+    s, d = await get(f"/doctor/chat-sessions/{intake_id}/checklist")
+    check("체크리스트: 숫자만 저장된 문진 값도 score 3·2", s == 200 and [x["score"] for x in d] == [3, 2, None, None], d)
+    s, _ = await get(f"/doctor/chat-sessions/{counsel_id}/checklist", cookies=B)
+    check("체크리스트: 담당이 아닌 의사 -> 403", s == 403, s)
+    s, _ = await get("/doctor/chat-sessions/999999999/checklist")
+    check("체크리스트: 없는 세션 -> 404", s == 404, s)
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("delete from session_checklist where session_id = :s"), {"s": counsel_id})
+        await db.commit()
+    s, d = await get(f"/doctor/chat-sessions/{counsel_id}/checklist")
+    check("체크리스트: 체크리스트 없는 세션 -> 빈 목록", s == 200 and d == [], d)
+
+    s, d = await get(f"/doctor/patients/{p1.id}/intake")
     check("문진: 25분, 필수 3개 중 done 2 -> 응답률 67, 메시지 없으면 inputType null",
           (d["durationMinutes"], d["completionRate"], d["inputType"]) == (25, 67, None), (d["durationMinutes"], d["completionRate"], d["inputType"]))
     born = date(1998, 5, 14)
