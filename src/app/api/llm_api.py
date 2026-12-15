@@ -273,9 +273,8 @@ async def create_scheduled_session(
 #   (1) 유저 id -> 이전 세션 목록: GET /doctor/patients/{patient_id}/chat-sessions
 #       지금은 시작한 세션(started_at 있음)만 나온다. 미접속(MISSED) 세션도 보여 줄지 정해야 한다.
 #   (2) 세션 id -> 메시지 + 세션 체크리스트 + 감정분석 + 위험분석: GET /doctor/chat-sessions/{session_id}
-#       메시지·메시지별 감정분석·메시지별 위험 등급·사후요약은 있다. 아래 두 가지가 없다.
-#       - 세션 체크리스트 (session_checklist + checklist_items). 프론트가 체크리스트 id로 일반 상담 / PHQ-9 상담을 구분하므로 item_id가 필요하다.
-#         llm_repository.find_session_checklist(session_id)를 그대로 쓸 수 있다.
+#       메시지·메시지별 감정분석·메시지별 위험 등급·사후요약은 있다.
+#       세션 체크리스트는 GET /doctor/chat-sessions/{session_id}/checklist로 따로 내려준다. 아래 한 가지가 없다.
 #       - 위험분석 행 전체 (risk_events: level, category, evidence, status 등). 지금은 메시지별 최고 등급만 내려간다.
 #         llm_repository.find_session_risk_events(session_id)를 그대로 쓸 수 있다.
-#   기존 응답 필드는 그대로 두고 ChatSessionDetailResponseDTO에 checklists, risk_events 필드를 추가하는 방식을 제안한다.
+#   기존 응답 필드는 그대로 두고 ChatSessionDetailResponseDTO에 risk_events 필드를 추가하는 방식을 제안한다.

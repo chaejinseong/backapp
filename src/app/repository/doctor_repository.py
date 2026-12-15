@@ -720,6 +720,19 @@ class DoctorRepository:
         return list(result.scalars().all())
 
 
+    # 15-1. 상담 세션의 체크리스트 + 항목 정보 (sort_order 순)
+    async def find_session_checklist(self, session_id: int) -> list[SessionChecklist]:
+        query = (
+            select(SessionChecklist)
+            .options(selectinload(SessionChecklist.item))
+            .where(SessionChecklist.session_id == session_id)
+            .order_by(SessionChecklist.sort_order, SessionChecklist.id)
+        )
+
+        result = await self.db.execute(query)
+        return list(result.scalars().all())
+
+
     # ===== F-03 설문조사 결과 팝업 =====
 
     # 25. 사전 문진 세션 1건 + 요약 + 문항별 응답(+문항 정보)

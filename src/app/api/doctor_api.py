@@ -17,6 +17,7 @@ from app.schema.doctor_schema import (
     ChatRecordResponseDTO,
     DoctorDiaryResponseDTO,
     ChatSessionDetailResponseDTO,
+    ChatChecklistResponseDTO,
     RiskEventDetailResponseDTO,
     RiskEventActionCreateDTO,
     EmotionReportResponseDTO,
@@ -432,6 +433,30 @@ async def get_chat_session_detail(
         success=True,
         message="상담 세션 상세 조회 완료",
         data=detail
+    )
+
+
+# 11-1. 상담 세션 체크리스트
+@router.get(
+    "/chat-sessions/{session_id}/checklist",
+    summary="상담 세션 체크리스트 (항목별 상태·답·척도 점수·근거 메시지)",
+    response_model=ApiResponseDTO[list[ChatChecklistResponseDTO]],
+    responses={
+        403: NOT_IN_CHARGE,
+        404: error_example("세션 없음", "상담 세션이 존재하지 않습니다.")
+    }
+)
+async def get_chat_session_checklist(
+    session_id: int,
+    current_doctor: UserClaimDTO = Depends(get_current_doctor),
+    doctor_service: DoctorService = Depends(get_doctor_service)
+):
+    checklist = await doctor_service.get_chat_session_checklist(current_doctor.id, session_id)
+
+    return ApiResponseDTO(
+        success=True,
+        message="상담 세션 체크리스트 조회 완료",
+        data=checklist
     )
 
 

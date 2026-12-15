@@ -36,6 +36,7 @@ from app.schema.doctor_schema import (
     ChatRecordResponseDTO,
     ChatSessionDetailResponseDTO,
     ChatSessionBriefDTO,
+    ChatChecklistResponseDTO,
     SessionInputType,
     EmotionChangeDTO,
     ChatSummaryDTO,
@@ -71,6 +72,7 @@ from app.schema.doctor_schema import (
 from app.schema.common_schema import PageResponseDTO
 from app.util.date_util import kst_day_range, today_kst, add_months
 from app.models.chat_session_model import ChatSession
+from app.models.session_checklist_model import SessionChecklist
 
 KST = timezone(timedelta(hours=9)) # UTC+9
 MAX_RANGE_DAYS = 42  # 기간 예약 조회 최대 일수 (월 달력 6주)
@@ -133,13 +135,13 @@ def age_of(birth_date: date | None) -> int | None:
 
 
 # 척도 문항 점수 (임의 결정 D-50)
-# - 척도 문항(instrument 있음)이고 done일 때만: value가 int면 그 값, dict의 score가 int면 그 값, 그 외 None
-# TODO: session_checklists.value의 JSON 모양이 문진 저장 쪽에서 정해지면 이 규칙을 맞춘다.
+# - 척도 문항(instrument 있음)이고 done일 때만: value가 int면 그 값(시드 형식), dict의 answer가 int면 그 값, 그 외 None
+# - dict는 상담 저장 형식 {"message_id": n, "answer": 답} (llm_service._apply_checklist_changes)
 def answer_score(instrument: Instrument | None, answer_status: ChecklistStatus, value) -> int | None:
     if instrument is None or answer_status != ChecklistStatus.DONE:
         return None
     if isinstance(value, dict):
-        value = value.get("score")
+        value = value.get("answer")
     # bool은 int의 하위 클래스라 따로 뺀다 (True가 1점이 되지 않게)
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -737,6 +739,49 @@ class DoctorService:
         )
 
 
+    # 11-1. 상담 세션 체크리스트 (모든 세션 종류, 체크리스트가 없는 세션은 빈 목록)
+    # - 없으면 404, 담당 환자의 세션이 아니면 403
+    async def get_chat_session_checklist(self, doctor_id: int, session_id: int) -> list[ChatChecklistResponseDTO]:
+        session = await self.repo.find_chat_session(session_id)
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="상담 세션이 존재하지 않습니다."
+            )
+
+        await self._ensure_in_charge(doctor_id, session.user_id)
+
+        return [
+            ChatChecklistResponseDTO(
+                **self._checklist_answer_fields(c),
+                id=c.id,
+                item_id=c.item_id,
+                evidence_message_id=c.evidence_message_id,
+                ask_count=c.ask_count
+            )
+            for c in await self.repo.find_session_checklist(session_id)
+        ]
+
+
+    # 체크리스트 1줄 -> 문항별 응답 공통 칸 (사전 문진 결과와 상담 체크리스트에서 같이 쓴다)
+    @staticmethod
+    def _checklist_answer_fields(checklist: SessionChecklist) -> dict:
+        item = checklist.item
+        return {
+            "item_key": item.item_key,
+            "label": item.label,
+            "instrument": item.instrument,
+            "item_no": item.item_no,
+            "answer_type": item.answer_type,
+            "options": item.options,
+            "required": checklist.required,
+            "status": checklist.status,
+            "skip_reason": checklist.skip_reason,
+            "value": checklist.value,
+            "score": answer_score(item.instrument, checklist.status, checklist.value),
+        }
+
+
     # ===== F-05 위험 감지 상세 팝업 (의사-06·07) =====
 
     # 없으면 404, 담당 환자가 아니면 403
@@ -995,19 +1040,7 @@ class DoctorService:
             key=lambda c: (c.sort_order is None, c.sort_order or 0, c.item.item_no is None, c.item.item_no or 0, c.id)
         )
         answers = [
-            IntakeAnswerDTO(
-                item_key=c.item.item_key,
-                label=c.item.label,
-                instrument=c.item.instrument,
-                item_no=c.item.item_no,
-                answer_type=c.item.answer_type,
-                options=c.item.options,
-                required=c.required,
-                status=c.status,
-                skip_reason=c.skip_reason,
-                value=c.value,
-                score=answer_score(c.item.instrument, c.status, c.value)
-            )
+            IntakeAnswerDTO(**self._checklist_answer_fields(c))
             for c in checklists
         ]
 

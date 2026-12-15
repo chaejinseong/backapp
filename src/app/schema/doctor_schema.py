@@ -454,6 +454,14 @@ class IntakeAnswerDTO(BaseDTO):
     score: int | None = None                # 척도 문항 점수 (done일 때만, 일반 문항은 null, 임의 결정 D-50)
 
 
+# 상담 세션 체크리스트 1줄 (문항별 응답 + 항목 id·근거 메시지·질문 횟수)
+class ChatChecklistResponseDTO(IntakeAnswerDTO):
+    id: int                                 # session_checklist.id
+    item_id: int                            # checklist_items.id
+    evidence_message_id: int | None = None  # 답의 근거가 된 환자 메시지 (상담 상세 messages[].id)
+    ask_count: int                          # AI가 이 항목을 물은 횟수
+
+
 # 설문 결과 부제의 환자 정보 ("남 23세 · 113912")
 class IntakePatientInfoDTO(BaseDTO):
     gender: UserGender | None = None
